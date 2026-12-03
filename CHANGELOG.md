@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/contriboss/boltwire/compare/v0.3.0...v0.3.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **deps:** chrono-machines 0.13 ([1783adb](https://github.com/contriboss/boltwire/commit/1783adb932e019d22e3d69cee070d2445ba6171b))
+
 ## [0.3.0](https://github.com/contriboss/boltwire/compare/v0.2.0...v0.3.0) (2026-11-05)
 
 

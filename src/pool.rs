@@ -2,16 +2,31 @@
 //! plain TCP, TLS, or anything else pools the same way.
 
 use std::future::Future;
+use std::num::NonZeroU8;
 use std::ops::{Deref, DerefMut};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use chrono_machines::{BackoffStrategy, ExponentialBackoff};
+use chrono_machines::{Exponential, Retry, Strategy};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::connection::BoltConnection;
 use crate::error::{BoltError, Result};
+
+const BACKOFF: Exponential =
+    match Exponential::new(Duration::from_millis(100), 2.0, Duration::from_secs(2), 1.0) {
+        Some(shape) => shape,
+        None => panic!("invalid backoff shape"),
+    };
+
+pub(crate) const fn retry_policy(attempts: u8) -> Retry {
+    let budget = match NonZeroU8::new(attempts) {
+        Some(n) => n,
+        None => NonZeroU8::MIN,
+    };
+    Retry::new(Strategy::Exponential(BACKOFF), Some(budget))
+}
 
 type Factory =
     dyn Fn() -> Pin<Box<dyn Future<Output = Result<BoltConnection>> + Send>> + Send + Sync;
@@ -183,26 +198,18 @@ impl Pool {
     }
 
     async fn mint(&self) -> Result<BoltConnection> {
-        let backoff = ExponentialBackoff::new()
-            .base_delay_ms(100)
-            .max_delay_ms(2000)
-            .max_attempts(self.inner.config.connect_attempts);
-        let mut attempt = 1;
+        let mut retry = retry_policy(self.inner.config.connect_attempts);
         loop {
             match (self.inner.factory)().await {
                 Ok(conn) => return Ok(conn),
                 // Bad credentials, TLS or config: retrying only delays the error.
                 Err(e) if !e.is_transient() => return Err(e),
                 Err(e) => {
-                    let delay = backoff.delay(attempt, &mut rand::rng());
-                    match delay {
-                        Some(delay_ms) => {
-                            bolt_debug!(attempt, delay_ms, error = %e, "connect failed; backing off");
-                            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                            attempt += 1;
-                        }
-                        None => return Err(e),
-                    }
+                    let Ok(delay) = retry.failed(rand::random()) else {
+                        return Err(e);
+                    };
+                    bolt_debug!(attempt = retry.failures(), ?delay, error = %e, "connect failed; backing off");
+                    tokio::time::sleep(delay).await;
                 }
             }
         }

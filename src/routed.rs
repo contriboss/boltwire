@@ -12,7 +12,7 @@ use tokio::sync::Mutex;
 
 use crate::connection::{BoltConnection, Transaction, TxOptions};
 use crate::error::{BoltError, Result};
-use crate::pool::{Pool, PooledConnection};
+use crate::pool::{Pool, PooledConnection, retry_policy};
 use crate::routing::RoutingTable;
 
 type ConnectFn =
@@ -145,12 +145,7 @@ impl RoutedPool {
             &'t mut Transaction<'c>,
         ) -> Pin<Box<dyn Future<Output = Result<T>> + Send + 't>>,
     {
-        let backoff = chrono_machines::ExponentialBackoff::new()
-            .base_delay_ms(100)
-            .max_delay_ms(2000)
-            .max_attempts(RETRY_ATTEMPTS);
-
-        let mut attempt = 1;
+        let mut retry = retry_policy(RETRY_ATTEMPTS);
         loop {
             match self.try_once(mode, &mut work).await {
                 Ok(value) => return Ok(value),
@@ -158,18 +153,10 @@ impl RoutedPool {
                     if cluster_moved(&e) {
                         self.refresh().await.ok();
                     }
-                    let delay = chrono_machines::BackoffStrategy::delay(
-                        &backoff,
-                        attempt,
-                        &mut rand::rng(),
-                    );
-                    match delay {
-                        Some(ms) => {
-                            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
-                            attempt += 1;
-                        }
-                        None => return Err(e),
-                    }
+                    let Ok(delay) = retry.failed(rand::random()) else {
+                        return Err(e);
+                    };
+                    tokio::time::sleep(delay).await;
                 }
                 Err(e) => return Err(e),
             }

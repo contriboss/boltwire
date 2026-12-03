@@ -63,13 +63,11 @@ impl BoltValue {
     /// String items of a `List` value; empty for non-lists.
     #[must_use]
     pub fn as_strings(&self) -> Vec<String> {
-        self.as_list()
-            .map(|l| {
-                l.iter()
-                    .filter_map(|v| v.as_str().map(ToString::to_string))
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.as_list().map_or_default(|l| {
+            l.iter()
+                .filter_map(|v| v.as_str().map(ToString::to_string))
+                .collect()
+        })
     }
 }
 

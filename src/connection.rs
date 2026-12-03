@@ -950,9 +950,7 @@ fn expect_success(response: Response, ctx: &str) -> Result<HashMap<String, BoltV
 }
 
 fn extract_columns(meta: &HashMap<String, BoltValue>) -> Vec<String> {
-    meta.get("fields")
-        .map(BoltValue::as_strings)
-        .unwrap_or_default()
+    meta.get("fields").map_or_default(BoltValue::as_strings)
 }
 
 #[cfg(test)]

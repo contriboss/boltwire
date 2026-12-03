@@ -40,8 +40,7 @@ impl RoutingTable {
             let role = server.get("role").and_then(BoltValue::as_str).unwrap_or("");
             let addresses = server
                 .get("addresses")
-                .map(BoltValue::as_strings)
-                .unwrap_or_default();
+                .map_or_default(BoltValue::as_strings);
             match role {
                 "ROUTE" => table.routers.extend(addresses),
                 "READ" => table.readers.extend(addresses),
